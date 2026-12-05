@@ -81,4 +81,6 @@
   - access request review: only group/neighborhood/platform managers within scope may approve or reject, and approval must activate group membership plus synchronized resident neighborhood membership only while the requester and neighborhood remain active
   - access request neighborhood read: the neighborhood-wide request listing and its aggregate counts require an active `neighborhood_admin` membership for that specific neighborhood (or platform admin)
   - leave group: the actor may only leave their own active membership, and the final active `group_admin` in a group cannot leave
+  - platform admin removal: the final active platform admin (`platform_admin` or legacy `admin`) cannot be demoted to `user` or deactivated
+  - neighborhood admin removal: the final active `neighborhood_admin` in a neighborhood cannot be demoted to `neighbor`, deactivated, or removed
 - tRPC routers must map `ServiceError` only; never leak raw errors.

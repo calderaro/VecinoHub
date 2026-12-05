@@ -123,6 +123,8 @@
 - Group access request approval always grants `group_member` and reactivates the synchronized `neighbor` neighborhood membership for the requester.
 - `groups.leave` inactivates the signed-in user’s membership in the target group and also inactivates the synchronized `neighbor` neighborhood membership when that was the user’s last active group in the neighborhood.
 - `groups.leave` must reject attempts by the last active `group_admin` in a group until another active admin exists.
+- `users.updateRole` / `users.updateStatus` must reject demoting or deactivating the last active platform admin until another active platform admin exists.
+- `neighborhoods.setMemberRole` / `neighborhoods.updateMembershipStatus` / `neighborhoods.updateMember` / `neighborhoods.removeMember` must reject demoting, deactivating, or removing the last active `neighborhood_admin` in a neighborhood until another active admin exists.
 - For regular residents, neighborhood-scoped reads must resolve authorization through active group membership in that neighborhood; a standalone `neighbor` membership is only a synchronized support record.
 - Cross-entity writes enforce neighborhood consistency server-side.
 - `users.updateRole` accepts `user | admin | platform_admin` for compatibility during transition.
