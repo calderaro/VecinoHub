@@ -23,9 +23,10 @@ import {
   getNeighborhoodById,
   removeNeighborhoodMember,
   setNeighborhoodMemberRole,
+  updateNeighborhoodMember,
   updateNeighborhoodMembershipStatus,
 } from "@/services/neighborhoods";
-import { updateUserStatus } from "@/services/users";
+import { updateUserRole, updateUserStatus } from "@/services/users";
 import {
   closeTestDatabase,
   ensureTestDatabase,
@@ -80,6 +81,48 @@ async function seedGroupAdminFixtures() {
   });
 
   return { neighborhoodId, userId, groupId };
+}
+
+async function seedPlatformAdmins(statuses: Array<"active" | "inactive">) {
+  const adminIds = statuses.map(() => randomUUID());
+
+  await db.insert(users).values(
+    adminIds.map((id, index) => ({
+      id,
+      email: `platform-admin-${index}@example.com`,
+      name: `Platform Admin ${index}`,
+      role: "platform_admin" as const,
+      status: statuses[index],
+    }))
+  );
+
+  return adminIds;
+}
+
+async function seedNeighborhoodAdmins(statuses: Array<"active" | "inactive">) {
+  const neighborhoodId = randomUUID();
+  const adminIds = statuses.map(() => randomUUID());
+
+  await db.insert(users).values(
+    adminIds.map((id, index) => ({
+      id,
+      email: `neighborhood-admin-${index}@example.com`,
+      name: `Neighborhood Admin ${index}`,
+      status: "active" as const,
+    }))
+  );
+
+  await db.insert(neighborhoodMemberships).values(
+    adminIds.map((userId, index) => ({
+      id: randomUUID(),
+      neighborhoodId,
+      userId,
+      role: "neighborhood_admin" as const,
+      status: statuses[index],
+    }))
+  );
+
+  return { neighborhoodId, adminIds };
 }
 
 describe("service access-control regressions", () => {
@@ -239,5 +282,111 @@ describe("service access-control regressions", () => {
     await expect(
       getNeighborhoodById(createCtx(userId), { neighborhoodId })
     ).rejects.toMatchObject({ message: "Neighborhood membership required" });
+  });
+
+  it("blocks demoting or deactivating the last active platform admin", async () => {
+    const [adminId, inactiveAdminId] = await seedPlatformAdmins(["active", "inactive"]);
+    const ctx = createCtx(adminId, "platform_admin");
+
+    await expect(
+      updateUserRole(ctx, { userId: adminId, role: "user" })
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: "Assign another platform admin before removing the last one",
+    });
+    await expect(
+      updateUserStatus(ctx, { userId: adminId, status: "inactive" })
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: "Assign another platform admin before removing the last one",
+    });
+
+    const [stored] = await db.select().from(users).where(eq(users.id, adminId));
+    expect(stored?.role).toBe("platform_admin");
+    expect(stored?.status).toBe("active");
+
+    // Changes to admins that are already inactive are not blocked.
+    await expect(
+      updateUserRole(ctx, { userId: inactiveAdminId, role: "user" })
+    ).resolves.toMatchObject({ role: "user" });
+  });
+
+  it("allows demoting a platform admin while another active admin remains", async () => {
+    const [firstAdminId, secondAdminId] = await seedPlatformAdmins(["active", "active"]);
+    const ctx = createCtx(firstAdminId, "platform_admin");
+
+    await expect(
+      updateUserRole(ctx, { userId: secondAdminId, role: "user" })
+    ).resolves.toMatchObject({ role: "user" });
+    await expect(
+      updateUserStatus(ctx, { userId: firstAdminId, status: "inactive" })
+    ).rejects.toMatchObject({
+      message: "Assign another platform admin before removing the last one",
+    });
+  });
+
+  it("blocks removing the last active neighborhood admin through any membership mutation", async () => {
+    const {
+      neighborhoodId,
+      adminIds: [adminId],
+    } = await seedNeighborhoodAdmins(["active", "inactive"]);
+    const ctx = createCtx(randomUUID(), "platform_admin");
+    const expectedError = {
+      code: "FORBIDDEN",
+      message: "Assign another neighborhood admin before removing the last one",
+    };
+
+    await expect(
+      setNeighborhoodMemberRole(ctx, { neighborhoodId, userId: adminId, role: "neighbor" })
+    ).rejects.toMatchObject(expectedError);
+    await expect(
+      updateNeighborhoodMembershipStatus(ctx, {
+        neighborhoodId,
+        userId: adminId,
+        status: "inactive",
+      })
+    ).rejects.toMatchObject(expectedError);
+    await expect(
+      updateNeighborhoodMember(ctx, { neighborhoodId, userId: adminId, role: "neighbor" })
+    ).rejects.toMatchObject(expectedError);
+    await expect(
+      updateNeighborhoodMember(ctx, { neighborhoodId, userId: adminId, status: "inactive" })
+    ).rejects.toMatchObject(expectedError);
+    await expect(
+      removeNeighborhoodMember(ctx, { neighborhoodId, userId: adminId })
+    ).rejects.toMatchObject(expectedError);
+
+    const [stored] = await db
+      .select()
+      .from(neighborhoodMemberships)
+      .where(eq(neighborhoodMemberships.userId, adminId));
+    expect(stored?.role).toBe("neighborhood_admin");
+    expect(stored?.status).toBe("active");
+
+    // Re-confirming the admin role is still allowed.
+    await expect(
+      setNeighborhoodMemberRole(ctx, {
+        neighborhoodId,
+        userId: adminId,
+        role: "neighborhood_admin",
+      })
+    ).resolves.toMatchObject({ role: "neighborhood_admin", status: "active" });
+  });
+
+  it("allows removing a neighborhood admin while another active admin remains", async () => {
+    const {
+      neighborhoodId,
+      adminIds: [firstAdminId, secondAdminId],
+    } = await seedNeighborhoodAdmins(["active", "active"]);
+    const ctx = createCtx(firstAdminId);
+
+    await expect(
+      removeNeighborhoodMember(ctx, { neighborhoodId, userId: secondAdminId })
+    ).resolves.toMatchObject({ userId: secondAdminId });
+    await expect(
+      updateNeighborhoodMember(ctx, { neighborhoodId, userId: firstAdminId, role: "neighbor" })
+    ).rejects.toMatchObject({
+      message: "Assign another neighborhood admin before removing the last one",
+    });
   });
 });

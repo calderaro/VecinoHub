@@ -441,6 +441,26 @@ export async function listNeighborhoodUserMemberships(
   return rows;
 }
 
+type TransactionExecutor = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function assertNotLastActivePlatformAdmin(tx: TransactionExecutor, userId: string) {
+  // Lock the active platform admin rows so concurrent demotions/deactivations
+  // cannot both pass the check and leave the installation without an admin.
+  const activeAdmins = await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(and(inArray(users.role, ["admin", "platform_admin"]), eq(users.status, "active")))
+    .for("update");
+
+  const isActiveAdmin = activeAdmins.some((admin) => admin.id === userId);
+  if (isActiveAdmin && activeAdmins.length <= 1) {
+    throw new ServiceError(
+      "Assign another platform admin before removing the last one",
+      "FORBIDDEN"
+    );
+  }
+}
+
 const updateRoleSchema = z.object({
   userId: idSchema,
   role: roleSchema,
@@ -453,11 +473,17 @@ export async function updateUserRole(
   requirePlatformAdmin(ctx);
   const { userId, role } = updateRoleSchema.parse(input);
 
-  const updated = await db
-    .update(users)
-    .set({ role })
-    .where(eq(users.id, userId))
-    .returning();
+  const updated = await db.transaction(async (tx) => {
+    if (role === "user") {
+      await assertNotLastActivePlatformAdmin(tx, userId);
+    }
+
+    return tx
+      .update(users)
+      .set({ role })
+      .where(eq(users.id, userId))
+      .returning();
+  });
 
   if (!updated[0]) {
     throw new ServiceError("User not found", "NOT_FOUND");
@@ -479,6 +505,10 @@ export async function updateUserStatus(
   const { userId, status } = updateStatusSchema.parse(input);
 
   const updated = await db.transaction(async (tx) => {
+    if (status === "inactive") {
+      await assertNotLastActivePlatformAdmin(tx, userId);
+    }
+
     const userRows = await tx
       .update(users)
       .set({ status })

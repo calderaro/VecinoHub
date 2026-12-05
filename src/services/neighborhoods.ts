@@ -305,6 +305,36 @@ export async function removeNeighborhood(
   return { neighborhoodId };
 }
 
+type TransactionExecutor = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function assertNotLastActiveNeighborhoodAdmin(
+  tx: TransactionExecutor,
+  neighborhoodId: string,
+  userId: string
+) {
+  // Lock the neighborhood's active admin rows so concurrent demotions/removals
+  // cannot both pass the check and leave the neighborhood without an admin.
+  const activeAdmins = await tx
+    .select({ userId: neighborhoodMemberships.userId })
+    .from(neighborhoodMemberships)
+    .where(
+      and(
+        eq(neighborhoodMemberships.neighborhoodId, neighborhoodId),
+        eq(neighborhoodMemberships.role, "neighborhood_admin"),
+        eq(neighborhoodMemberships.status, "active")
+      )
+    )
+    .for("update");
+
+  const isActiveAdmin = activeAdmins.some((admin) => admin.userId === userId);
+  if (isActiveAdmin && activeAdmins.length <= 1) {
+    throw new ServiceError(
+      "Assign another neighborhood admin before removing the last one",
+      "FORBIDDEN"
+    );
+  }
+}
+
 const setMembershipRoleSchema = z.object({
   neighborhoodId: idSchema,
   userId: idSchema,
@@ -319,6 +349,10 @@ export async function setNeighborhoodMemberRole(
   await requireNeighborhoodAdminOrPlatform(ctx, neighborhoodId);
 
   return db.transaction(async (tx) => {
+    if (role === "neighbor") {
+      await assertNotLastActiveNeighborhoodAdmin(tx, neighborhoodId, userId);
+    }
+
     const existing = await tx
       .select({ id: neighborhoodMemberships.id })
       .from(neighborhoodMemberships)
@@ -447,6 +481,10 @@ export async function updateNeighborhoodMembershipStatus(
   await requireNeighborhoodAdminOrPlatform(ctx, neighborhoodId);
 
   const updated = await db.transaction(async (tx) => {
+    if (status === "inactive") {
+      await assertNotLastActiveNeighborhoodAdmin(tx, neighborhoodId, userId);
+    }
+
     const membershipRows = await tx
       .update(neighborhoodMemberships)
       .set({ status })
@@ -523,6 +561,10 @@ export async function updateNeighborhoodMember(
   await requireNeighborhoodAdminOrPlatform(ctx, neighborhoodId);
 
   const updated = await db.transaction(async (tx) => {
+    if (role === "neighbor" || status === "inactive") {
+      await assertNotLastActiveNeighborhoodAdmin(tx, neighborhoodId, userId);
+    }
+
     const membershipRows = await tx
       .update(neighborhoodMemberships)
       .set({
@@ -596,6 +638,8 @@ export async function removeNeighborhoodMember(
   await requireNeighborhoodAdminOrPlatform(ctx, neighborhoodId);
 
   const deleted = await db.transaction(async (tx) => {
+    await assertNotLastActiveNeighborhoodAdmin(tx, neighborhoodId, userId);
+
     const deletedRows = await tx
       .delete(neighborhoodMemberships)
       .where(
