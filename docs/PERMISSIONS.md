@@ -70,7 +70,7 @@
   - vote: poll neighborhood must match group neighborhood
   - contribution: campaign neighborhood must match group neighborhood
   - fund charge template/period/movement: fund neighborhood must match the authorized neighborhood
-  - fund payment: fund, group, charge period, and allocation rows must belong to the same neighborhood and fund; confirming a payment and waiving its charge are serialized, and a charge with credited payments cannot be waived
+  - fund payment: fund, group, charge period, and allocation rows must belong to the same neighborhood and fund; confirming a payment and waiving its charge are serialized, a charge with credited payments cannot be waived, and a payment cannot exceed the charge's remaining balance at submission or confirmation
   - fund period read: a resident may see the neighborhood group dues board, but payment submission details must be filtered to the resident's own active groups
   - resource reservation: resource neighborhood must match group neighborhood, the actor must be an active group member, and the reservation must pass availability/quota/block validation, including configured turnover buffers; creation must be serialized per resource to prevent concurrent overbooking
   - resource calendar read: neighborhood/platform admins may see all reservation details; residents may see details for their own active groups and only anonymous busy slots for other groups

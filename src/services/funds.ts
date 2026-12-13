@@ -54,6 +54,23 @@ function toNumber(value: string | number | null | undefined) {
   return Number(value ?? 0);
 }
 
+// Money is numeric(12,2); compare in integer cents so e.g. 30.10 + 69.90 is
+// exactly the 100.00 due instead of a float that lands a hair above or below.
+function toCents(value: string | number | null | undefined) {
+  return Math.round(toNumber(value) * 100);
+}
+
+// Single-charge MVP: one payment is allocated in full to one charge, so it may
+// cover at most what is still owed on that charge (no credit/overpayment flow).
+function assertPaymentFitsCharge(
+  paymentAmount: string,
+  charge: { amountDue: string; amountPaid: string }
+) {
+  if (toCents(paymentAmount) > toCents(charge.amountDue) - toCents(charge.amountPaid)) {
+    throw new ServiceError("Payment exceeds the remaining balance for this charge", "INVALID");
+  }
+}
+
 function computeGroupChargeStatus({
   amountDue,
   amountPaid,
@@ -954,6 +971,8 @@ export async function submitFundPayment(
     throw new ServiceError("This charge is no longer payable", "INVALID");
   }
 
+  assertPaymentFitsCharge(parsed.amount, charge);
+
   const created = await db
     .insert(fundPaymentSubmissions)
     .values({
@@ -1056,6 +1075,10 @@ export async function confirmFundPayment(
     if (lockedCharge.status === "waived") {
       throw new ServiceError("This charge has been waived", "INVALID");
     }
+    // Re-check against the locked balance: several submissions can each fit the
+    // open balance at submit time but not together, and confirmations of other
+    // payments on this charge are serialized by the row lock above.
+    assertPaymentFitsCharge(payment.amount, lockedCharge);
 
     await tx.insert(fundPaymentAllocations).values({
       paymentId: payment.id,

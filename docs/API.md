@@ -128,6 +128,7 @@
 - `users.updateRole` accepts `user | admin | platform_admin` for compatibility during transition.
 - Fund mutations accept explicit `fundId` or `periodId` / `groupChargeId` as needed; services must validate that the referenced fund belongs to the authorized neighborhood.
 - Fund payment submissions must validate active group membership and ensure allocations target charges within the same fund and neighborhood.
+- Fund payments are single-charge for now: each submission targets one `groupChargeId` and is allocated to it in full on confirmation. `submitPayment` rejects an amount above the charge's remaining balance (`amountDue - amountPaid`), and `confirmPayment` re-checks it against the locked charge, so pending submissions that together exceed the balance cannot overpay it. There is no overpayment/credit flow.
 - Resource mutations accept explicit `resourceId` and validate that the acting user belongs to or administers the resource neighborhood.
 - Reservation creation validates resource status, timezone-aware advance notice, weekly availability windows, duration, overlap/buffer conflicts, administrative blocks, per-group quotas, and optional overdue-dues restrictions.
 - Reservation cancellation validates membership or admin scope and enforces `cancellationLimitHours` for resident-initiated cancellations.
