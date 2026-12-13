@@ -425,5 +425,5 @@
 - A neighborhood may have multiple named funds.
 - Fund balances are derived from `fund_movements`, not stored as a mutable balance field.
 - Only confirmed payment flows create `payment` movements.
-- `fund_payment_allocations` allow partial payments and one payment covering multiple charge periods.
+- `fund_payment_allocations` allow partial payments and one payment covering multiple charge periods; the current submission flow still allocates each payment to a single charge, capped at that charge's remaining balance (no overpayment/credit).
 - Waiving a `fund_group_charge` changes receivables, not available cash.

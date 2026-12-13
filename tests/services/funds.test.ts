@@ -396,6 +396,108 @@ describe("funds service", () => {
     expect(charge?.status).toBe("paid");
   });
 
+  it("rejects submitting a payment larger than the charge's remaining balance", async () => {
+    const fixtures = await seedFundFixtures();
+    const residentCtx = createCtx(fixtures.residentId);
+    const adminCtx = createCtx(fixtures.adminId, {
+      role: "admin",
+      activeNeighborhoodId: fixtures.neighborhoodId,
+    });
+
+    await expect(
+      submitFundPayment(residentCtx, {
+        fundId: fixtures.fundId,
+        groupId: fixtures.groupId,
+        groupChargeId: fixtures.groupChargeId,
+        method: "cash",
+        amount: "100.01",
+        paidAt: new Date("2026-03-15T00:00:00.000Z"),
+      })
+    ).rejects.toMatchObject({ message: "Payment exceeds the remaining balance for this charge" });
+
+    // After a partial payment of 30.10 only 69.90 is left on the 100.00 charge.
+    const partial = await submitFundPayment(residentCtx, {
+      fundId: fixtures.fundId,
+      groupId: fixtures.groupId,
+      groupChargeId: fixtures.groupChargeId,
+      method: "cash",
+      amount: "30.10",
+      paidAt: new Date("2026-03-15T00:00:00.000Z"),
+    });
+    await confirmFundPayment(adminCtx, { paymentId: partial.id });
+
+    await expect(
+      submitFundPayment(residentCtx, {
+        fundId: fixtures.fundId,
+        groupId: fixtures.groupId,
+        groupChargeId: fixtures.groupChargeId,
+        method: "cash",
+        amount: "70.00",
+        paidAt: new Date("2026-03-16T00:00:00.000Z"),
+      })
+    ).rejects.toMatchObject({ message: "Payment exceeds the remaining balance for this charge" });
+
+    const exact = await submitFundPayment(residentCtx, {
+      fundId: fixtures.fundId,
+      groupId: fixtures.groupId,
+      groupChargeId: fixtures.groupChargeId,
+      method: "cash",
+      amount: "69.90",
+      paidAt: new Date("2026-03-16T00:00:00.000Z"),
+    });
+    await confirmFundPayment(adminCtx, { paymentId: exact.id });
+
+    const [charge] = await db.select().from(fundGroupCharges);
+    expect(Number(charge?.amountPaid ?? 0)).toBe(100);
+    expect(charge?.status).toBe("paid");
+  });
+
+  it("rejects confirming a payment that would push the charge above its amount due", async () => {
+    const fixtures = await seedFundFixtures();
+    const residentCtx = createCtx(fixtures.residentId);
+    const adminCtx = createCtx(fixtures.adminId, {
+      role: "admin",
+      activeNeighborhoodId: fixtures.neighborhoodId,
+    });
+
+    // Two submissions that each fit the open balance, but not together.
+    const first = await submitFundPayment(residentCtx, {
+      fundId: fixtures.fundId,
+      groupId: fixtures.groupId,
+      groupChargeId: fixtures.groupChargeId,
+      method: "cash",
+      amount: "60.00",
+      paidAt: new Date("2026-03-10T00:00:00.000Z"),
+    });
+    const second = await submitFundPayment(residentCtx, {
+      fundId: fixtures.fundId,
+      groupId: fixtures.groupId,
+      groupChargeId: fixtures.groupChargeId,
+      method: "cash",
+      amount: "60.00",
+      paidAt: new Date("2026-03-11T00:00:00.000Z"),
+    });
+
+    await confirmFundPayment(adminCtx, { paymentId: first.id });
+    await expect(
+      confirmFundPayment(adminCtx, { paymentId: second.id })
+    ).rejects.toMatchObject({ message: "Payment exceeds the remaining balance for this charge" });
+
+    const [charge] = await db.select().from(fundGroupCharges);
+    const allocations = await db.select().from(fundPaymentAllocations);
+    const movements = await db.select().from(fundMovements);
+    const [secondPayment] = await db
+      .select()
+      .from(fundPaymentSubmissions)
+      .where(eq(fundPaymentSubmissions.id, second.id));
+
+    expect(Number(charge?.amountPaid ?? 0)).toBe(60);
+    expect(allocations).toHaveLength(1);
+    expect(movements).toHaveLength(1);
+    // The over-allocating submission stays pending so an admin can reject it.
+    expect(secondPayment?.status).toBe("submitted");
+  });
+
   it("rejects confirming a payment on a charge that was waived after submission", async () => {
     const fixtures = await seedFundFixtures();
     const residentCtx = createCtx(fixtures.residentId);
